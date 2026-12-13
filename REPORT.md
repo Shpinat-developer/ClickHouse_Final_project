@@ -240,22 +240,162 @@ TTL event_date + INTERVAL 36 MONTH DELETE;
 
 ## Top-5 кампаний c лучший ROI за последние 7 дней
 
-SQL скрипт сбора отчета леежит в файле REPORTS\Report_1_top_5_ROI.sql
+SQL скрипт сбора отчета лежит в файле REPORTS\Report_1_top_5_ROI.sql
 
 Последние 7 дней считаются от даты запуска формирования отчета
 
 ## Top-5 каналов по CPA 
 
-SQL скрипт сбора отчета леежит в файле REPORTS\Report_2_top_5_channel_CPA.sql
+SQL скрипт сбора отчета лежит в файле REPORTS\Report_2_top_5_channel_CPA.sql
 
 ## Кампании с CTR ниже 1%
 
-SQL скрипт сбора отчета леежит в файле REPORTS\Report_3_CTR_less_1_percent.sql
+SQL скрипт сбора отчета лежит в файле REPORTS\Report_3_CTR_less_1_percent.sql
 
 ## Динамика расходов и доходов по дням в разрезе кампаний (для примера выбрана campaign_id=1)
 
-SQL скрипт сбора отчета леежит в файле REPORTS\Report_4_spend_revenue_daily.sql
+SQL скрипт сбора отчета лежит в файле REPORTS\Report_4_spend_revenue_daily.sql
 
 ## Фактические затраты vs дневной бюджет
 
-SQL скрипт сбора отчета леежит в файле REPORTS\Report_5_spend_vs_daily_budget.sql
+SQL скрипт сбора отчета лежит в файле REPORTS\Report_5_spend_vs_daily_budget.sql
+
+# Оптимизация и администрирование
+
+## Размер данных и партиции (system.parts)
+
+```sql
+SELECT
+    table,
+    count() AS active_parts,
+    uniqExact(partition) AS partitions,
+    sum(rows)  AS total_rows,
+    formatReadableSize(sum(data_compressed_bytes))   AS compressed,
+    formatReadableSize(sum(data_uncompressed_bytes)) AS uncompressed,
+    round(sum(data_uncompressed_bytes) / sum(data_compressed_bytes), 2) AS compression_ratio
+FROM system.parts
+WHERE database = currentDatabase() AND active
+GROUP BY table
+ORDER BY sum(bytes_on_disk) DESC;
+```
+
+Результат запроса к `system.parts` (только активные части):
+
+| table | active_parts | partitions | total_rows | compressed | uncompressed | compression_ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| raw_ads_events | 10 | 10 | 20 000 | 186.76 KiB | 723.04 KiB | 3,87 |
+| dm_campaign_daily | 10 | 10 | 1 015 | 38.23 KiB | 85.24 KiB | 2,23 |
+| dim_campaigns | 1 | 1 | 8 | 746.00 B | 960.00 B | 1,29 |
+| dim_channels | 1 | 1 | 6 | 256.00 B | 189.00 B | 0,74 |
+
+<ins>Вывод:</ins> 
+
+1. Объём данных небольшой
+2. Сжатие эффективно на больших таблицах
+3. Партиционирование работает как и задумывалось.
+4. Выбранная схема подходит для объёма
+
+## Партиции таблиц (system.parts)
+
+```sql
+SELECT
+    table,
+    partition,
+    count()                                AS parts,
+    sum(rows)                              AS rows,
+    formatReadableSize(sum(bytes_on_disk)) AS size_on_disk,
+    min(min_date)                          AS first_date,
+    max(max_date)                          AS last_date
+FROM system.parts
+WHERE database = currentDatabase()
+  AND active
+  AND table IN ('raw_ads_events', 'dm_campaign_daily')
+GROUP BY table, partition
+ORDER BY table, partition;
+```
+
+Результат запроса к `system.parts` (только активные части):
+
+| table | partition | parts | rows | size_on_disk | first_date | last_date |
+|---|---|---:|---:|---:|---|---|
+| dm_campaign_daily | 202603 | 1 | 31 | 2.27 KiB | 2026-03-01 | 2026-03-31 |
+| dm_campaign_daily | 202604 | 1 | 60 | 3.15 KiB | 2026-04-01 | 2026-04-30 |
+| dm_campaign_daily | 202605 | 1 | 93 | 4.19 KiB | 2026-05-01 | 2026-05-31 |
+| dm_campaign_daily | 202606 | 1 | 120 | 4.60 KiB | 2026-06-01 | 2026-06-30 |
+| dm_campaign_daily | 202607 | 1 | 124 | 4.50 KiB | 2026-07-01 | 2026-07-31 |
+| dm_campaign_daily | 202608 | 1 | 124 | 4.73 KiB | 2026-08-01 | 2026-08-31 |
+| dm_campaign_daily | 202609 | 1 | 150 | 5.92 KiB | 2026-09-01 | 2026-09-30 |
+| dm_campaign_daily | 202610 | 1 | 124 | 5.21 KiB | 2026-10-01 | 2026-10-31 |
+| dm_campaign_daily | 202611 | 1 | 150 | 6.32 KiB | 2026-11-01 | 2026-11-30 |
+| dm_campaign_daily | 202612 | 1 | 39 | 2.56 KiB | 2026-12-01 | 2026-12-13 |
+| raw_ads_events | 202603 | 1 | 823 | 8.29 KiB | 2026-03-01 | 2026-03-31 |
+| raw_ads_events | 202604 | 1 | 1 236 | 12.10 KiB | 2026-04-01 | 2026-04-30 |
+| raw_ads_events | 202605 | 1 | 1 569 | 15.36 KiB | 2026-05-01 | 2026-05-31 |
+| raw_ads_events | 202606 | 1 | 1 547 | 15.43 KiB | 2026-06-01 | 2026-06-30 |
+| raw_ads_events | 202607 | 1 | 1 541 | 15.28 KiB | 2026-07-01 | 2026-07-31 |
+| raw_ads_events | 202608 | 1 | 1 652 | 16.40 KiB | 2026-08-01 | 2026-08-31 |
+| raw_ads_events | 202609 | 1 | 2 854 | 26.91 KiB | 2026-09-01 | 2026-09-30 |
+| raw_ads_events | 202610 | 1 | 2 463 | 23.36 KiB | 2026-10-01 | 2026-10-31 |
+| raw_ads_events | 202611 | 1 | 4 707 | 42.81 KiB | 2026-11-01 | 2026-11-30 |
+| raw_ads_events | 202612 | 1 | 1 608 | 14.98 KiB | 2026-12-01 | 2026-12-13 |
+
+<ins>Вывод:</ins> 
+
+1. В каждой партиции по одной активной части, а даты лежат строго внутри своего месяца -> партиционирование toYYYYMM(event_date) работает как задумано. 
+2. Партиция 202612 неполная, потому что данные есть только до 13.12.2026.
+
+## Слияния (system.merges)
+
+```sql
+SELECT
+    table,
+    round(elapsed, 1)        AS seconds,
+    round(progress * 100, 1) AS progress_percent,
+    num_parts,
+    result_part_name,
+    formatReadableSize(total_size_bytes_compressed) AS size
+FROM system.merges
+WHERE database = currentDatabase();
+```
+<ins>Вывод:</ins> 
+
+Т.к. system.merges показывает только слияния, которые идут в моменте, то запос ничего не выводит, данных мало и после заполнения был сделан OPTIMIZE
+
+## Запросы отчётов (system.query_log)
+
+```sql
+SYSTEM FLUSH LOGS;
+
+SELECT
+    event_time,
+    query_duration_ms,
+    read_rows,
+    formatReadableSize(read_bytes)   AS read_size,
+    formatReadableSize(memory_usage) AS memory,
+    substring(query, 1, 80)          AS query_start
+FROM system.query_log
+WHERE type = 'QueryFinish'
+  AND current_database = currentDatabase()
+  AND query ILIKE '%dm_campaign_daily%'
+  AND query NOT ILIKE '%system.%'
+ORDER BY query_duration_ms DESC
+LIMIT 10;
+```
+
+# Обоснования
+
+**1. Движки.** MergeTree для raw_ad_events, потому что события только добавляются и не изменяются. ReplacingMergeTree для справочников и витрины: позволяет перезаписывать строку новой версией (updated_at) при повторной загрузке, не создавая дублей. Для справочников версия определяется порядком вставки, для витрины — столбцом updated_at.
+
+**2. ORDER BY у raw_ad_events:** (campaign_id, event_date, event_type, event_id). Отчёты фильтруют по кампании и периоду, поэтому эти поля стоят первыми и позволяют пропускать ненужные гранулы. event_type помогает быстро отделять показы, клики и конверсии, а event_id делает ключ уникальным и стабильным.
+
+**3. ORDER BY у витрины:** (campaign_id, event_date) — это гранулярность «кампания + день», она же ключ дедупликации в ReplacingMergeTree. 
+
+**4. Партиционирование:** toYYYYMM(event_date). Месяц даёт небольшое число партиций, удобен для удаления по TTL и для ограничения чтения при фильтре по дате. Слишком мелкие партиции (по дням) создавали бы много мелких частей.
+
+**5. TTL:** cырые события (12 месяцев) занимают больше места и нужны только для пересчёта витрины, поэтому хранятся меньше. Агрегаты (36 месяцев) малы по объёму и нужны для долгосрочной аналитики и сравнения год к году. Эти сроки учебные: в реальном проекте их задавали бы по требованиям бизнеса и хранению данных.
+
+**6. Materialized View:** в проекте не используется. Витрина `dm_campaign_daily` заполняется пакетно запросом INSERT ... SELECT из raw_ads_events после загрузки событий
+Причины:
+- Materialized View в ClickHouse срабатывает на каждую вставку и агрегирует только вставленный блок. Для витрины c движком ReplacingMergeTree это привело бы к перезаписи дневных значений частичными суммами.
+- Витрина содержит отношения (CTR, CVR, CPA, ROI), которые нельзя накапливать суммированием, их нужно пересчитывать из сумм.
+- Объём данных небольшой (20 000 событий), поэтому пересчёт витрины выполняется мгновенно.
