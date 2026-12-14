@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS raw_ad_events
+CREATE TABLE IF NOT EXISTS raw_ads_events
 (
     event_id     UInt64,
     event_date   Date,
